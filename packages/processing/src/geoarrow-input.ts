@@ -276,21 +276,20 @@ function rangeAllLonLat(
 }
 
 /**
- * The turn to add to the longitudes of each part of a MultiPolygon so that the
- * parts on both sides of ±180° lie next to each other. Null when they are not
- * closer that way, or when they don't reach ±180° on both sides, as the parts
- * of a shape cut there do. The parts need not touch: two islands on either side
- * of the line have their centroid between them, not on the other side of the
- * globe. `parts` are the `[min, max]` longitudes of the outer rings.
+ * The turn to add to the longitudes of each part of a MultiPolygon so that
+ * parts on both sides of ±180° lie next to each other, or null when they are
+ * not closer that way. The parts of a shape cut at ±180° then have one centroid
+ * there, and two islands on either side of it have theirs between them, not on
+ * the other side of the globe. `parts` are the `[min, max]` longitudes of the
+ * outer rings.
  */
-export function splitPartTurns(parts: readonly [number, number][]): number[] | null {
-  if (!parts.some(([min]) => min <= -180) || !parts.some(([, max]) => max >= 180)) return null;
+export function partTurns(parts: readonly [number, number][]): number[] | null {
   const arc = shortestLongitudeExtent(parts);
   if (!arc || arc[1] <= 180) return null;
   return parts.map(([min]) => (min < arc[0] ? 360 : 0));
 }
 
-/** Turns for the parts of one feature of a MultiPolygon batch, see {@link splitPartTurns}. */
+/** Turns for the parts of one feature of a MultiPolygon batch, see {@link partTurns}. */
 function geoArrowPartTurns(batch: GeoArrowBatch, pStart: number, pEnd: number): number[] | null {
   if (pEnd - pStart < 2) return null;
   const { coordinates, coordDimensions: dim, geomOffsets, ringOffsets } = batch;
@@ -307,7 +306,7 @@ function geoArrowPartTurns(batch: GeoArrowBatch, pStart: number, pEnd: number): 
     }
     parts.push([min, max]);
   }
-  return splitPartTurns(parts);
+  return partTurns(parts);
 }
 
 /**

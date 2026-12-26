@@ -27,7 +27,7 @@ import {
   materializeSourceFeatures,
   readGeoArrowNumericColumn,
   resolveLayerVectorSource,
-  splitPartTurns,
+  partTurns,
   type LayerVectorSource,
 } from "./geoarrow-input";
 import type {
@@ -169,12 +169,12 @@ function twoSidedP(z: number): number {
  * zero. Turf's `centroid` is the mean of the vertices, which a finely drawn
  * stretch of boundary pulls toward itself: kilometres off for an irregular
  * municipality, sometimes outside it, so its neighbors would be the wrong ones.
- * The parts of a shape cut at ±180° count as one shape there, not as two on
- * opposite sides of the map, which would put the centroid near 0°.
+ * Parts on both sides of ±180° count as next to each other, not as on opposite
+ * sides of the map, which would put the centroid near 0°.
  */
 function polygonCentroid(geometry: Polygon | MultiPolygon): [number, number] | null {
   const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
-  const turns = polygons.length > 1 ? splitPartTurns(partLongitudeIntervals(geometry)) : null;
+  const turns = polygons.length > 1 ? partTurns(partLongitudeIntervals(geometry)) : null;
   let totalArea = 0;
   let weightedX = 0;
   let weightedY = 0;

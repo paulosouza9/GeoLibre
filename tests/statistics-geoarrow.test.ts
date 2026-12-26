@@ -429,8 +429,8 @@ describe("GeoArrowBatch spatial statistics parity", () => {
     );
     assert.equal(actual.results[0].geojson.features.length, 4);
 
-    // A shape cut at ±180° has its centroid there, and one with parts on both
-    // sides of the map that is not cut keeps the mean of them.
+    // Parts on both sides of ±180° have their centroid there, cut or not. Parts
+    // that are closer the other way round keep the mean of their longitudes.
     const parts = (...boxes: Array<[number, number]>): Feature<MultiPolygon> => ({
       type: "Feature",
       properties: {},
@@ -447,7 +447,8 @@ describe("GeoArrowBatch spatial statistics parity", () => {
         features: [
           parts([178, 180], [-180, -179]),
           parts([179, 180], [-180, -178]),
-          parts([178, 179], [-179, -178]),
+          parts([177, 179], [-179.5, -178.5]),
+          parts([80, 82], [-82, -80]),
         ],
       },
       { columnar: true },
@@ -456,6 +457,7 @@ describe("GeoArrowBatch spatial statistics parity", () => {
     assert.deepEqual(geoArrowFeatureCoords(splitBatch), [
       [179.5, 1],
       [-179.5, 1],
+      [179, 1],
       [0, 1],
     ]);
 
