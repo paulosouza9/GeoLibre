@@ -1,6 +1,5 @@
-import bbox from "@turf/bbox";
 import centroid from "@turf/centroid";
-import { featureCollection, polygon as turfPolygon } from "@turf/helpers";
+import { feature as turfFeature, featureCollection } from "@turf/helpers";
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from "geojson";
 import {
   geodesicDistance,
@@ -11,9 +10,10 @@ import {
 } from "@geolibre/core/geodesic";
 import { UnitSphereKdTree, chordSqToCentralAngle } from "./spatial-index";
 import {
+  antimeridianAwareBbox,
   getActiveEllipsoid,
   getActiveMeanRadiusMeters,
-  horizontalBbox,
+  shortestLongitudeExtent,
   type GeoLibreLayer,
 } from "@geolibre/core/worker-safe";
 import {
@@ -103,6 +103,42 @@ function haversineKm(lon1: number, lat1: number, lon2: number, lat2: number): nu
     Math.sin(dLat / 2) ** 2 +
     Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
   return 2 * activeMeanRadiusKm() * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/**
+ * Move the longitudes onto the shortest arc that holds them all, so points on
+ * both sides of ±180° lie next to each other in a grid. The arc may end past
+ * 180°. Points that don't get closer that way keep their longitude.
+ */
+function joinAcrossAntimeridian(points: Array<{ lon: number }>): void {
+  const arc = shortestLongitudeExtent(points.map(({ lon }): [number, number] => [lon, lon]));
+  if (!arc) return;
+  for (const point of points) {
+    point.lon -= 360 * Math.floor((point.lon - arc[0] + 1e-9) / 360);
+  }
+}
+
+/** A grid cell with its longitudes within ±180°, in two parts if it lies across it. */
+function cellGeometry(
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+): Polygon | MultiPolygon {
+  const ring = (from: number, to: number) => [
+    [
+      [from, south],
+      [to, south],
+      [to, north],
+      [from, north],
+      [from, south],
+    ],
+  ];
+  const turn = west >= 180 ? 360 : west < -180 ? -360 : 0;
+  const start = west - turn;
+  const end = east - turn;
+  if (end <= 180) return { type: "Polygon", coordinates: ring(start, end) };
+  return { type: "MultiPolygon", coordinates: [ring(start, 180), ring(-180, end - 360)] };
 }
 
 /** Standard-normal CDF via an Abramowitz-Stegun erf approximation. */
@@ -919,11 +955,18 @@ export const averageNearestNeighborTool: ProcessingAlgorithm = {
 
     // Study area = bounding-box area (m²) of the input extent, over the features
     // measured above, so one left out by `featureCoords` cannot stretch it.
-    const extentBox = source.geoarrow
-      ? geoArrowSubsetBBox(source.geoarrow, locatedIndices)
-      : horizontalBbox(
-          bbox(featureCollection(locatedIndices.map((i) => source.geojson!.features[i]))),
-        );
+    // A layer on both sides of ±180° gets the box across it, not one around the
+    // globe, which would make any points look clustered.
+    let extentBox = source.geoarrow ? geoArrowSubsetBBox(source.geoarrow, locatedIndices) : null;
+    if (!extentBox || extentBox[2] - extentBox[0] > 180) {
+      extentBox = antimeridianAwareBbox(
+        featureCollection(
+          source.geojson
+            ? locatedIndices.map((i) => source.geojson!.features[i])
+            : materializeSourceFeatures(source, locatedIndices),
+        ),
+      );
+    }
     if (!extentBox) {
       ctx.log("Error: the layer has no usable extent.");
       return;
@@ -1060,6 +1103,8 @@ export const kernelDensityTool: ProcessingAlgorithm = {
       return;
     }
 
+    joinAcrossAntimeridian(points);
+
     // Build a grid over the extent of the points used, so one left out above
     // cannot stretch it, padded by one bandwidth so the kernel tails near the
     // edges are represented.
@@ -1129,18 +1174,7 @@ export const kernelDensityTool: ProcessingAlgorithm = {
         if (density <= 0) continue;
         if (density > maxDensity) maxDensity = density;
         cells.push(
-          turfPolygon(
-            [
-              [
-                [cellWest, cellSouth],
-                [cellEast, cellSouth],
-                [cellEast, cellNorth],
-                [cellWest, cellNorth],
-                [cellWest, cellSouth],
-              ],
-            ],
-            { density },
-          ),
+          turfFeature(cellGeometry(cellWest, cellSouth, cellEast, cellNorth), { density }),
         );
       }
     }
@@ -1556,6 +1590,8 @@ export const emergingHotSpotTool: ProcessingAlgorithm = {
       return;
     }
 
+    joinAcrossAntimeridian(events);
+
     // Spatial extent → fishnet dimensions (km→degrees via the mid-latitude).
     let minLon = Infinity;
     let minLat = Infinity;
@@ -1691,33 +1727,21 @@ export const emergingHotSpotTool: ProcessingAlgorithm = {
         const { pattern, bin } = emergingPattern(zSeries, crit, mk, alpha);
         patternCounts.set(pattern, (patternCounts.get(pattern) ?? 0) + 1);
         const cellWest = minLon + col * cellLon;
-        // Near a pole a cell can come out wider than a full turn. Longitudes past
-        // ±180° can span more than that, so the last column still holds its events.
-        const cellEast = Math.min(cellWest + cellLon, Math.max(minLon + 360, maxLon));
+        // Near a pole a cell can come out wider than a full turn.
+        const cellEast = Math.min(cellWest + cellLon, minLon + 360);
         const cellSouth = minLat + row * cellLat;
         const cellNorth = Math.min(cellSouth + cellLat, 90);
         cells.push(
-          turfPolygon(
-            [
-              [
-                [cellWest, cellSouth],
-                [cellEast, cellSouth],
-                [cellEast, cellNorth],
-                [cellWest, cellNorth],
-                [cellWest, cellSouth],
-              ],
-            ],
-            {
-              pattern,
-              pattern_bin: bin,
-              total: Number(cellTotal[i].toFixed(4)),
-              time_steps: timeSteps,
-              mk_tau: Number(mk.tau.toFixed(4)),
-              mk_z: Number(mk.z.toFixed(4)),
-              mk_p: Number(mk.p.toFixed(4)),
-              final_gi_z: Number(zSeries[timeSteps - 1].toFixed(4)),
-            },
-          ),
+          turfFeature(cellGeometry(cellWest, cellSouth, cellEast, cellNorth), {
+            pattern,
+            pattern_bin: bin,
+            total: Number(cellTotal[i].toFixed(4)),
+            time_steps: timeSteps,
+            mk_tau: Number(mk.tau.toFixed(4)),
+            mk_z: Number(mk.z.toFixed(4)),
+            mk_p: Number(mk.p.toFixed(4)),
+            final_gi_z: Number(zSeries[timeSteps - 1].toFixed(4)),
+          }),
         );
       }
     }

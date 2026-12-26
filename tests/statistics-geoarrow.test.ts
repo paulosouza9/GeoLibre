@@ -253,6 +253,25 @@ describe("GeoArrowBatch spatial statistics parity", () => {
     }
   }
 
+  for (const mode of ["columnar", "rows", "dataset"] as const) {
+    it(`average-nearest-neighbor matches GeoJSON across ±180° on GeoArrow (${mode})`, async () => {
+      const points = richPointCollection();
+      for (const { geometry } of points.features) {
+        if (geometry.type !== "Point") continue;
+        const lon = geometry.coordinates[0] + 179.95;
+        geometry.coordinates[0] = lon > 180 ? lon - 360 : lon;
+      }
+      const params = { layer: "pts" };
+      const jsonLayer = makeGeoJsonLayer("pts", "Points", points);
+      const arrowLayer = makeGeoArrowLayer("pts", "Points", points, mode);
+      const expected = await runTool(averageNearestNeighborTool, [jsonLayer], params);
+      const actual = await runTool(averageNearestNeighborTool, [arrowLayer], params);
+      assert.deepEqual(actual, expected);
+      // The same grid of points as away from ±180°, where it is dispersed.
+      assert.ok(actual.logs.some((line) => /Pattern: +dispersed/.test(line)));
+    });
+  }
+
   for (const tool of [globalMoransITool, localMoransITool]) {
     for (const mode of ["columnar", "rows", "dataset"] as const) {
       it(`${tool.id} matches GeoJSON bit-for-bit on GeoArrow (${mode})`, async () => {
