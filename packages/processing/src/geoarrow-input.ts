@@ -277,8 +277,11 @@ function rangeAllLonLat(
 
 /**
  * The turn to add to the longitudes of each part of a MultiPolygon so that the
- * parts of a shape cut at ±180° lie next to each other, or null when no cut
- * joins them. `parts` are the `[min, max]` longitudes of the outer rings.
+ * parts on both sides of ±180° lie next to each other. Null when they are not
+ * closer that way, or when they don't reach ±180° on both sides, as the parts
+ * of a shape cut there do. The parts need not touch: two islands on either side
+ * of the line have their centroid between them, not on the other side of the
+ * globe. `parts` are the `[min, max]` longitudes of the outer rings.
  */
 export function splitPartTurns(parts: readonly [number, number][]): number[] | null {
   if (!parts.some(([min]) => min <= -180) || !parts.some(([, max]) => max >= 180)) return null;
