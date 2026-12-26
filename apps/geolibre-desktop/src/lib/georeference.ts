@@ -12,7 +12,7 @@
  * (which need true raster resampling) are a rasterio-sidecar follow-up.
  */
 
-import { getActiveMeanRadiusMeters } from "@geolibre/core";
+import { getActiveMeanRadiusMeters } from "@geolibre/core/worker-safe";
 
 /** A ground control point: image pixel (px, py) ↔ map coordinate (lng, lat). */
 export interface GCP {

@@ -1,5 +1,5 @@
 import type { Feature, FeatureCollection, Geometry, Position } from "geojson";
-import { getActiveMeanRadiusMeters } from "@geolibre/core";
+import { getActiveMeanRadiusMeters } from "@geolibre/core/worker-safe";
 
 /**
  * Geometry for precision digitizing (#3530): COGO traverses (vertices placed

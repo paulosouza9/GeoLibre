@@ -115,7 +115,10 @@ export interface AreaBriefing {
   readonly promptMarkdown: string;
 }
 
-/** On Earth; lengths are converted for the active body. */
+/**
+ * Metres per degree of latitude on Earth. Convert a length computed with it by
+ * `earthLengthToBody`, and one given on the active body by `bodyLengthToEarth`.
+ */
 const METERS_PER_DEGREE_LAT = 111_320;
 const DEFAULT_BRIEFING_RADIUS_METERS = 1500;
 const MIN_BRIEFING_RADIUS_METERS = 250;
