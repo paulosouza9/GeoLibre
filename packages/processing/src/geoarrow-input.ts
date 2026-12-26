@@ -286,7 +286,13 @@ function rangeAllLonLat(
 export function partTurns(parts: readonly [number, number][]): number[] | null {
   const arc = shortestLongitudeExtent(parts);
   if (!arc || arc[1] <= 180) return null;
-  return parts.map(([min]) => (min < arc[0] ? 360 : 0));
+  // Compute each part's full-turn offset onto [arc[0], arc[0] + 360), handling
+  // unwrapped inputs (e.g. [530, 532]) and normalization roundoff at arc[0].
+  return parts.map(([min]) => {
+    if (!Number.isFinite(min)) return 0;
+    const shift = 360 * Math.floor((min - arc[0] + 1e-9) / 360);
+    return shift === 0 ? 0 : -shift;
+  });
 }
 
 /** Turns for the parts of one feature of a MultiPolygon batch, see {@link partTurns}. */

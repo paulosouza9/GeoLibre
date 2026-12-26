@@ -448,16 +448,25 @@ describe("GeoArrowBatch spatial statistics parity", () => {
           parts([178, 180], [-180, -179]),
           parts([179, 180], [-180, -178]),
           parts([177, 179], [-179.5, -178.5]),
+          parts([177.1, 179.1], [-179.5, -178.5]),
+          parts([530, 532], [-179, -177]),
           parts([80, 82], [-82, -80]),
         ],
       },
       { columnar: true },
     );
     assert.ok(splitBatch);
-    assert.deepEqual(geoArrowFeatureCoords(splitBatch), [
+    const splitCoords = geoArrowFeatureCoords(splitBatch);
+    assert.deepEqual(splitCoords.slice(0, 3), [
       [179.5, 1],
       [-179.5, 1],
       [179, 1],
+    ]);
+    assert.ok(splitCoords[3]);
+    assert.ok(Math.abs(splitCoords[3][0] - (178.1 * 2 + 181) / 3) < 1e-12);
+    assert.equal(splitCoords[3][1], 1);
+    assert.deepEqual(splitCoords.slice(4), [
+      [176.5, 1],
       [0, 1],
     ]);
 
