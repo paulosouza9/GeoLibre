@@ -1,8 +1,12 @@
 import {
   earthAreaToBody,
   type GeoLibreLayer,
+  getActiveEllipsoid,
+  getActiveMeanRadiusMeters,
+  getEllipsoid,
   getVectorColorRamp,
   interpolateColors,
+  meanRadiusMeters,
   normalizeHexColor,
   rgbToHex,
 } from "@geolibre/core";
@@ -40,6 +44,11 @@ export type RasterAttributeTableRecord = {
   rows: RasterAttributeTableRow[];
   /** Approximate area of one pixel in square meters, or null when unknown. */
   pixelAreaM2: number | null;
+  /**
+   * Id of the body `pixelAreaM2` was measured on. Only a geographic raster has
+   * it: its pixels are degrees, so their area depends on the body.
+   */
+  pixelAreaBody?: string;
 };
 
 /** A row read from a GDAL PAM raster attribute table (`.aux.xml`). */
@@ -307,6 +316,28 @@ export function pixelAreaSquareMeters(info: {
   return null;
 }
 
+/** The pixel area of a raster as the table stores it, with the body it holds for. */
+export function measurePixelArea(
+  info: Parameters<typeof pixelAreaSquareMeters>[0],
+): Pick<RasterAttributeTableRecord, "pixelAreaM2" | "pixelAreaBody"> {
+  const pixelAreaM2 = pixelAreaSquareMeters(info);
+  const geographic = Number(info.geoKeys.GTModelTypeGeoKey) === GT_MODEL_TYPE_GEOGRAPHIC;
+  if (pixelAreaM2 === null || !geographic) return { pixelAreaM2 };
+  return { pixelAreaM2, pixelAreaBody: getActiveEllipsoid().id };
+}
+
+/**
+ * Square meters per pixel of a stored table on the active body, which may not be
+ * the one the table was computed on.
+ */
+export function tablePixelAreaM2(
+  record: Pick<RasterAttributeTableRecord, "pixelAreaM2" | "pixelAreaBody">,
+): number | null {
+  if (record.pixelAreaM2 === null || !record.pixelAreaBody) return record.pixelAreaM2;
+  const measuredRadius = meanRadiusMeters(getEllipsoid(record.pixelAreaBody));
+  return record.pixelAreaM2 * (getActiveMeanRadiusMeters() / measuredRadius) ** 2;
+}
+
 // --- Row seeding ------------------------------------------------------------
 
 /**
@@ -388,7 +419,10 @@ export function savedRasterAttributeTable(layer: GeoLibreLayer): RasterAttribute
     candidate.pixelAreaM2 > 0
       ? candidate.pixelAreaM2
       : null;
-  return { band, rows, pixelAreaM2 };
+  if (pixelAreaM2 === null || typeof candidate.pixelAreaBody !== "string") {
+    return { band, rows, pixelAreaM2 };
+  }
+  return { band, rows, pixelAreaM2, pixelAreaBody: candidate.pixelAreaBody };
 }
 
 // --- Symbology --------------------------------------------------------------

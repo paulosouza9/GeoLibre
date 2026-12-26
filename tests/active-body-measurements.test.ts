@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { getActiveMeanRadiusMeters, setActiveEllipsoidId } from "@geolibre/core";
+import {
+  type GeoLibreLayer,
+  getActiveMeanRadiusMeters,
+  setActiveEllipsoidId,
+} from "@geolibre/core";
 import { computeApproximateCellAreaSqm } from "../apps/geolibre-desktop/src/lib/change-detection-workflow";
 import { destinationPoint, distanceMeters } from "../apps/geolibre-desktop/src/lib/cogo";
 import { gcpResidualsMeters } from "../apps/geolibre-desktop/src/lib/georeference";
-import { pixelAreaSquareMeters } from "../apps/geolibre-desktop/src/lib/raster-attribute-table";
+import {
+  measurePixelArea,
+  pixelAreaSquareMeters,
+  savedRasterAttributeTable,
+  tablePixelAreaM2,
+} from "../apps/geolibre-desktop/src/lib/raster-attribute-table";
 import {
   briefingRadiusForViewport,
   radiusToBounds,
@@ -46,6 +55,26 @@ describe("measurements on the Moon", () => {
     );
     const projected = { ...pixel, resX: 30, resY: 30, geoKeys: { GTModelTypeGeoKey: 1 } };
     assert.equal(pixelAreaSquareMeters(projected), 900);
+  });
+
+  it("converts the pixel area of a stored table when the body changes", () => {
+    const pixel = { resX: 0.01, resY: 0.01, originY: 0.5, height: 100 };
+    const stored = (geoKeys: Record<string, unknown>) => {
+      const rows = [{ value: 1, count: 3, label: "1", color: "#ff0000" }];
+      const rasterAttributeTable = { band: 1, rows, ...measurePixelArea({ ...pixel, geoKeys }) };
+      const layer = { metadata: { rasterAttributeTable } } as unknown as GeoLibreLayer;
+      const table = savedRasterAttributeTable(layer);
+      assert.ok(table);
+      return table;
+    };
+    const geographic = stored({ GTModelTypeGeoKey: 2 });
+    const projected = stored({ GTModelTypeGeoKey: 1 });
+    near(tablePixelAreaM2(geographic), (0.01 * MOON_DEGREE) ** 2);
+    setActiveEllipsoidId("earth");
+    near(tablePixelAreaM2(geographic), 1_239_214);
+    assert.equal(tablePixelAreaM2(projected), 0.0001);
+    // A table saved before the body was recorded keeps its area.
+    assert.equal(tablePixelAreaM2({ pixelAreaM2: 900 }), 900);
   });
 
   it("measures the cells of change detection", () => {
