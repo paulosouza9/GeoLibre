@@ -13,6 +13,7 @@ import {
   antimeridianAwareBbox,
   getActiveEllipsoid,
   getActiveMeanRadiusMeters,
+  partLongitudeIntervals,
   shortestLongitudeExtent,
   type GeoLibreLayer,
 } from "@geolibre/core/worker-safe";
@@ -26,6 +27,7 @@ import {
   materializeSourceFeatures,
   readGeoArrowNumericColumn,
   resolveLayerVectorSource,
+  splitPartTurns,
   type LayerVectorSource,
 } from "./geoarrow-input";
 import type {
@@ -106,14 +108,16 @@ function haversineKm(lon1: number, lat1: number, lon2: number, lat2: number): nu
 }
 
 /**
- * Move the longitudes onto the shortest arc that holds them all, so points on
- * both sides of ±180° lie next to each other in a grid. The arc may end past
- * 180°. Points that don't get closer that way keep their longitude.
+ * Change the longitudes in place to lie on the shortest arc that holds them
+ * all, so points on both sides of ±180° lie next to each other in a grid. The
+ * arc may end past 180°. Points that don't get closer that way keep their
+ * longitude.
  */
 function joinAcrossAntimeridian(points: Array<{ lon: number }>): void {
   const arc = shortestLongitudeExtent(points.map(({ lon }): [number, number] => [lon, lon]));
   if (!arc) return;
   for (const point of points) {
+    // The margin keeps a point at the start of the arc there when rounding puts it just before.
     point.lon -= 360 * Math.floor((point.lon - arc[0] + 1e-9) / 360);
   }
 }
@@ -135,7 +139,8 @@ function cellGeometry(
     ],
   ];
   const turn = 360 * Math.floor((west + 180) / 360);
-  const start = west - turn;
+  // Just below 180° the sum above rounds up to a full turn.
+  const start = Math.max(-180, west - turn);
   const end = east - turn;
   if (end <= 180) return { type: "Polygon", coordinates: ring(start, end) };
   return { type: "MultiPolygon", coordinates: [ring(start, 180), ring(-180, end - 360)] };
@@ -164,13 +169,16 @@ function twoSidedP(z: number): number {
  * zero. Turf's `centroid` is the mean of the vertices, which a finely drawn
  * stretch of boundary pulls toward itself: kilometres off for an irregular
  * municipality, sometimes outside it, so its neighbors would be the wrong ones.
+ * The parts of a shape cut at ±180° count as one shape there, not as two on
+ * opposite sides of the map, which would put the centroid near 0°.
  */
 function polygonCentroid(geometry: Polygon | MultiPolygon): [number, number] | null {
   const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+  const turns = polygons.length > 1 ? splitPartTurns(partLongitudeIntervals(geometry)) : null;
   let totalArea = 0;
   let weightedX = 0;
   let weightedY = 0;
-  for (const rings of polygons) {
+  for (const [part, rings] of polygons.entries()) {
     // Each part sums relative to its own first vertex, which keeps precision for
     // small parts: raw lon/lat products round away most of their area.
     const [originX, originY] = rings[0][0];
@@ -202,11 +210,12 @@ function polygonCentroid(geometry: Polygon | MultiPolygon): [number, number] | n
     });
     // Parts combine by area: a part's area times its centroid, back in lon/lat.
     totalArea += signedArea;
-    weightedX += originX * signedArea + sumX;
+    weightedX += (originX + (turns?.[part] ?? 0)) * signedArea + sumX;
     weightedY += originY * signedArea + sumY;
   }
   if (!(Math.abs(totalArea) > 0)) return null;
-  const point: [number, number] = [weightedX / totalArea, weightedY / totalArea];
+  const lon = weightedX / totalArea;
+  const point: [number, number] = [turns && lon > 180 ? lon - 360 : lon, weightedY / totalArea];
   return Number.isFinite(point[0]) && Number.isFinite(point[1]) ? point : null;
 }
 

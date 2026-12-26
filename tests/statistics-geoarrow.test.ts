@@ -429,6 +429,36 @@ describe("GeoArrowBatch spatial statistics parity", () => {
     );
     assert.equal(actual.results[0].geojson.features.length, 4);
 
+    // A shape cut at ±180° has its centroid there, and one with parts on both
+    // sides of the map that is not cut keeps the mean of them.
+    const parts = (...boxes: Array<[number, number]>): Feature<MultiPolygon> => ({
+      type: "Feature",
+      properties: {},
+      geometry: {
+        type: "MultiPolygon",
+        coordinates: boxes.map(
+          ([west, east]) => (squareFeature(west, 0, east, 2, {}).geometry as Polygon).coordinates,
+        ),
+      },
+    });
+    const splitBatch = featureCollectionToGeoArrow(
+      {
+        type: "FeatureCollection",
+        features: [
+          parts([178, 180], [-180, -179]),
+          parts([179, 180], [-180, -178]),
+          parts([178, 179], [-179, -178]),
+        ],
+      },
+      { columnar: true },
+    );
+    assert.ok(splitBatch);
+    assert.deepEqual(geoArrowFeatureCoords(splitBatch), [
+      [179.5, 1],
+      [-179.5, 1],
+      [0, 1],
+    ]);
+
     // Pure Polygon collection (holes + zero-area fallback) matches end-to-end.
     const purePolyFc: FeatureCollection = {
       type: "FeatureCollection",

@@ -835,6 +835,74 @@ describe("statistics across ±180°", () => {
       assert.ok(lons.every((lon) => Math.abs(lon) <= 180));
     });
   }
+
+  it("keeps a cell within ±180° when its west edge is just below 180°", () => {
+    for (const lon of [179.99999999999994, 179.99999999999997, 180, -180]) {
+      const layer = pointLayer(
+        [0, 1, 2].map((day) => [lon, day * 0.001, { t: 1_600_000_000_000 + day * 86_400_000 }]),
+      );
+      const { results } = run(emergingHotSpotTool, layer, {
+        timeField: "t",
+        timeStep: 1,
+        timeStepUnit: "days",
+        cellSize: 5,
+        confidence: "95",
+      });
+      const lons = results[0].geojson.features.flatMap(cellRings).flat();
+      assert.ok(
+        lons.every(([x]) => Math.abs(x) <= 180),
+        `cells of ${lon}: ${lons.map(([x]) => x).join(" ")}`,
+      );
+    }
+  });
+
+  it("takes a shape cut at ±180° as one when finding its centroid", () => {
+    const box = (west: number, east: number) => [
+      [
+        [west, 0],
+        [east, 0],
+        [east, 2],
+        [west, 2],
+        [west, 0],
+      ],
+    ];
+    const polygon = (v: number, west: number, east: number): Feature => ({
+      type: "Feature",
+      properties: { v },
+      geometry: { type: "Polygon", coordinates: box(west, east) },
+    });
+    // The centroid of the two parts is at 179.5° (-179.5° for the mirror image),
+    // next to a low value. The mean of their longitudes is 59.5°, next to a high one.
+    for (const [parts, near, far] of [
+      [
+        [box(178, 180), box(-180, -179)],
+        [178, 179],
+        [59, 60],
+      ],
+      [
+        [box(179, 180), box(-180, -178)],
+        [-179, -178],
+        [-60, -59],
+      ],
+    ] as const) {
+      const layer = pointLayer([]);
+      layer.geojson = {
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            properties: { v: 10 },
+            geometry: { type: "MultiPolygon", coordinates: parts as unknown as Position[][][] },
+          },
+          polygon(0, near[0], near[1]),
+          polygon(10, far[0], far[1]),
+        ],
+      };
+      const { results } = run(localMoransITool, layer, { k: 1, permutations: 99 });
+      // High value with a low neighbor: High-Low.
+      assert.equal(results[0].geojson.features[0].properties?.["v_lisa_q"], 4);
+    }
+  });
 });
 
 describe("emerging hot spot (space-time cube)", () => {

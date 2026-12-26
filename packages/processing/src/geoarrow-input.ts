@@ -12,6 +12,7 @@ import {
   isColumnValueValid,
   isGeoArrowBatch,
   resolveLayerGeoArrow,
+  shortestLongitudeExtent,
   type GeoArrowBatch,
   type GeoArrowColumn,
   type GeoLibreLayer,
@@ -275,6 +276,38 @@ function rangeAllLonLat(
 }
 
 /**
+ * The turn to add to the longitudes of each part of a MultiPolygon so that the
+ * parts of a shape cut at ±180° lie next to each other, or null when no cut
+ * joins them. `parts` are the `[min, max]` longitudes of the outer rings.
+ */
+export function splitPartTurns(parts: readonly [number, number][]): number[] | null {
+  if (!parts.some(([min]) => min <= -180) || !parts.some(([, max]) => max >= 180)) return null;
+  const arc = shortestLongitudeExtent(parts);
+  if (!arc || arc[1] <= 180) return null;
+  return parts.map(([min]) => (min < arc[0] ? 360 : 0));
+}
+
+/** Turns for the parts of one feature of a MultiPolygon batch, see {@link splitPartTurns}. */
+function geoArrowPartTurns(batch: GeoArrowBatch, pStart: number, pEnd: number): number[] | null {
+  if (pEnd - pStart < 2) return null;
+  const { coordinates, coordDimensions: dim, geomOffsets, ringOffsets } = batch;
+  const parts: [number, number][] = [];
+  for (let p = pStart; p < pEnd; p++) {
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    const outer = geomOffsets![p];
+    if (geomOffsets![p + 1] > outer) {
+      for (let v = ringOffsets![outer]; v < ringOffsets![outer + 1]; v++) {
+        min = Math.min(min, coordinates[v * dim]);
+        max = Math.max(max, coordinates[v * dim]);
+      }
+    }
+    parts.push([min, max]);
+  }
+  return splitPartTurns(parts);
+}
+
+/**
  * Area-weighted centroid of a Polygon or MultiPolygon feature directly from a
  * {@link GeoArrowBatch}, matching `polygonCentroid` + Turf's fallback in
  * `statistics-tools.ts` bit-for-bit without allocating GeoJSON objects.
@@ -290,6 +323,7 @@ function geoArrowPolygonalCentroid(batch: GeoArrowBatch, index: number): [number
   const pEnd = isMulti ? polygonOffsets![index + 1] : index + 1;
   if (pEnd <= pStart) return null;
 
+  const turns = geoArrowPartTurns(batch, pStart, pEnd);
   let nonEmptyPolygons = 0;
   let hasEmptyPart = false;
   let totalArea = 0;
@@ -352,7 +386,7 @@ function geoArrowPolygonalCentroid(batch: GeoArrowBatch, index: number): [number
       nonEmptyPolygons++;
       if (!hasEmptyPart) {
         totalArea += signedArea;
-        weightedX += originX * signedArea + sumX;
+        weightedX += (originX + (turns?.[p - pStart] ?? 0)) * signedArea + sumX;
         weightedY += originY * signedArea + sumY;
       }
     }
@@ -361,7 +395,8 @@ function geoArrowPolygonalCentroid(batch: GeoArrowBatch, index: number): [number
   if (nonEmptyPolygons === 0) return null;
 
   if (!hasEmptyPart && Math.abs(totalArea) > 0) {
-    const lon = weightedX / totalArea;
+    const mean = weightedX / totalArea;
+    const lon = turns && mean > 180 ? mean - 360 : mean;
     const lat = weightedY / totalArea;
     if (isLonLat([lon, lat])) return [lon, lat];
     return null;
