@@ -531,6 +531,19 @@ describe("average nearest neighbor", () => {
     assert.equal(loggedNumber(wide, "Observed mean distance:"), 6128459.07);
     assert.equal(loggedNumber(wide, "Expected mean distance:"), 1338929.58);
     assert.equal(loggedNumber(wide, "NN ratio:"), 4.5771);
+
+    // The widest gap is left out where it is: here around 0°, so the study area
+    // reaches from 100° across ±180° to -100°, as from 10° to 170°.
+    const area = (west: number, east: number) =>
+      run(
+        averageNearestNeighborTool,
+        pointLayer([
+          [west, 10, {}],
+          [east, 20, {}],
+        ]),
+        {},
+      ).messages;
+    assert.deepEqual(area(100, -100), area(10, 170));
   });
 
   it("skips a point whose latitude is beyond the pole", () => {

@@ -134,7 +134,7 @@ function cellGeometry(
       [from, south],
     ],
   ];
-  const turn = west >= 180 ? 360 : west < -180 ? -360 : 0;
+  const turn = 360 * Math.floor((west + 180) / 360);
   const start = west - turn;
   const end = east - turn;
   if (end <= 180) return { type: "Polygon", coordinates: ring(start, end) };
